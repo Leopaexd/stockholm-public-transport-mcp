@@ -158,7 +158,7 @@ journey = await plan_journey_by_coordinates(
 
 Run the server:
 ```bash
-python sl_transit_mcp.py
+python server.py
 ```
 
 Run tests:
@@ -168,8 +168,8 @@ pytest
 
 Format code:
 ```bash
-black sl_transit_mcp.py
-ruff check sl_transit_mcp.py
+black server.py
+ruff check server.py
 ```
 
 ## Quick Start
@@ -177,7 +177,7 @@ ruff check sl_transit_mcp.py
 Since no API keys are required, you can start using the server immediately:
 
 1. Install: `pip install -e .`
-2. Run: `python sl_transit_mcp.py`
+2. Run: `python server.py`
 3. Test with coordinates: Use any Stockholm area coordinates to find nearby stops
 
 ## Logging

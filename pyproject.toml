@@ -24,7 +24,7 @@ dev = [
 ]
 
 [project.scripts]
-sl-transit-mcp = "sl_transit_mcp:main"
+sl-transit-mcp = "server:main"
 
 [tool.black]
 line-length = 100
