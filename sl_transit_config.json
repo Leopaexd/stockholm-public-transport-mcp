@@ -1,0 +1,52 @@
+{
+  "saved_routes": {
+    "home_to_work": {
+      "name": "Home to Work",
+      "origin": {
+        "lat": 59.3293,
+        "lon": 18.0686,
+        "label": "Home"
+      },
+      "destination": {
+        "lat": 59.3326,
+        "lon": 18.0649,
+        "label": "Office"
+      },
+      "typical_duration_minutes": 35,
+      "notify_if_delay_exceeds_minutes": 5,
+      "preferred_transport_modes": ["metro", "bus"]
+    },
+    "work_to_home": {
+      "name": "Work to Home",
+      "origin": {
+        "lat": 59.3326,
+        "lon": 18.0649,
+        "label": "Office"
+      },
+      "destination": {
+        "lat": 59.3293,
+        "lon": 18.0686,
+        "label": "Home"
+      },
+      "typical_duration_minutes": 38,
+      "preferred_transport_modes": ["metro", "bus"]
+    }
+  },
+  "favorite_locations": {
+    "home": {
+      "lat": 59.3293,
+      "lon": 18.0686,
+      "label": "Home"
+    },
+    "work": {
+      "lat": 59.3326,
+      "lon": 18.0649,
+      "label": "Office"
+    },
+    "daycare": {
+      "lat": 59.3300,
+      "lon": 18.0700,
+      "label": "Daycare"
+    }
+  }
+}
