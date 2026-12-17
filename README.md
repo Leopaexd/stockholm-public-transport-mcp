@@ -1,189 +1,111 @@
-# SL Transit MCP Server
+# Stockholm public transport MCP
 
-A Model Context Protocol (MCP) server providing Stockholm Local Transit (SL) journey planning and real-time information for daily commute monitoring and journey planning.
+MCP server for live SL traffic in Stockholm: stop search, nearby stops, departures, disruptions, and journey planning. The SL open APIs do not need an API key.
 
-## Features
+## Tools
 
-- **Coordinate-based operations**: Find stops and plan journeys using latitude/longitude coordinates
-- **Real-time departures**: Get upcoming departures from nearby stops
-- **Journey planning**: Calculate routes between any two points
-- **Traffic monitoring**: Check for current disruptions and service alerts
-- **Saved routes**: Monitor pre-configured commute routes
-- **Committee integration**: Designed for AI agent workflows
+- `search_stops` — find stops by name (site id, coordinates, modes)
+- `find_nearby_stops` — sites near a latitude/longitude, closest first
+- `get_departures` — live board for a stop name or site id (line, mode, destination, platform, scheduled and expected time, delay, cancellations, stop disruptions)
+- `get_departures_near_location` — the same board for the closest stops around a coordinate
+- `get_deviations` — current disruptions, filterable by mode, line, or stop
+- `plan_journey` — trip options between stop names, site ids, or `latitude, longitude`
 
-## Installation
+Coordinates are **latitude, longitude** (WGS84). Times are Europe/Stockholm. Site `9192` is Slussen and site `9001` is T-Centralen.
 
-1. Install dependencies:
+## Install and run
+
+Requires [uv](https://docs.astral.sh/uv/).
+
 ```bash
-pip install -e .
+uvx --from git+https://github.com/Leopaexd/stockholm-public-transport-mcp stockholm-public-transport-mcp
 ```
 
-2. Configure saved routes (optional):
-Copy `sl_transit_config.json` and customize with your locations.
+That starts the stdio server MCP clients expect. From a git clone:
 
-## API Access
-
-**No API keys required!** The SL APIs are free to use without authentication. Simply install and run the server.
-
-## Usage
-
-### MCP Tools
-
-#### `find_nearby_stops`
-Find all transit stops within a radius of given coordinates.
-
-```python
-await find_nearby_stops(
-    lat=59.3293,
-    lon=18.0686,
-    radius_meters=500,
-    transport_modes=["metro", "bus"]
-)
+```bash
+uv run python server.py
 ```
 
-#### `get_departures_near_location`
-Get upcoming departures from all stops near coordinates.
+Streamable HTTP (endpoint `http://127.0.0.1:8000/mcp`):
 
-```python
-await get_departures_near_location(
-    lat=59.3293,
-    lon=18.0686,
-    radius_meters=300,
-    transport_mode="metro",
-    time_window_minutes=30
-)
+```bash
+MCP_TRANSPORT=http PORT=8000 uvx --from git+https://github.com/Leopaexd/stockholm-public-transport-mcp stockholm-public-transport-mcp
 ```
 
-#### `plan_journey_by_coordinates`
-Plan a journey between two coordinate points.
+`HOST` defaults to `127.0.0.1`. Logs go to stderr.
 
-```python
-await plan_journey_by_coordinates(
-    origin_lat=59.3293,
-    origin_lon=18.0686,
-    dest_lat=59.3326,
-    dest_lon=18.0649,
-    departure_time="2024-01-15T08:30:00",
-    transport_modes=["metro", "bus"]
-)
-```
+## MCP client config
 
-#### `get_deviations`
-Get current traffic disruptions and service alerts.
-
-```python
-await get_deviations(
-    transport_modes=["metro"],
-    lines=["Red line"],
-    severity="high"
-)
-```
-
-#### `check_saved_route`
-Check status of a pre-configured route.
-
-```python
-await check_saved_route("home_to_work")
-```
-
-## Configuration
-
-The server loads configuration from `sl_transit_config.json`:
+Stdio, for Cursor or Claude Desktop (`claude_desktop_config.json` uses the same `mcpServers` block):
 
 ```json
 {
-  "saved_routes": {
-    "home_to_work": {
-      "name": "Home to Work",
-      "origin": {
-        "lat": 59.3293,
-        "lon": 18.0686,
-        "label": "Home"
-      },
-      "destination": {
-        "lat": 59.3326,
-        "lon": 18.0649,
-        "label": "Office"
-      },
-      "typical_duration_minutes": 35,
-      "notify_if_delay_exceeds_minutes": 5,
-      "preferred_transport_modes": ["metro", "bus"]
-    }
-  },
-  "favorite_locations": {
-    "home": {
-      "lat": 59.3293,
-      "lon": 18.0686,
-      "label": "Home"
+  "mcpServers": {
+    "stockholm-public-transport": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/Leopaexd/stockholm-public-transport-mcp",
+        "stockholm-public-transport-mcp"
+      ]
     }
   }
 }
 ```
 
-## Committee Integration
+Streamable HTTP, after starting the server with `MCP_TRANSPORT=http`:
 
-This server is designed to work with AI planning agents (the "Oliver Care Committee"):
-
-### Morning Planning
-```python
-# Check commute before daily planning
-commute_status = await check_saved_route("home_to_work")
-if "delay" in commute_status:
-    # Add note to daily plan
-    # Suggest earlier departure
+```json
+{
+  "mcpServers": {
+    "stockholm-public-transport": {
+      "url": "http://127.0.0.1:8000/mcp"
+    }
+  }
+}
 ```
 
-### Afternoon Reminders
-```python
-# Help Oliver leave on time
-work_to_home = await check_saved_route("work_to_home")
-# Calculate when to leave
-# Provide ADHD-friendly reminder
+Example arguments:
+
+```json
+{"query": "Slussen"}
 ```
 
-### Meeting Planning
-```python
-# Calculate travel time for external meetings
-journey = await plan_journey_by_coordinates(
-    origin_lat=office_lat,
-    origin_lon=office_lon,
-    dest_lat=meeting_lat,
-    dest_lon=meeting_lon
-)
-# Add buffer time for delays
-# Include in meeting notes
+```json
+{"site": "9192", "transport_mode": "metro", "forecast_minutes": 30}
 ```
+
+```json
+{"origin": "Slussen", "destination": "T-Centralen"}
+```
+
+```json
+{"lat": 59.3203, "lon": 18.0725, "radius_meters": 400}
+```
+
+The departures API returns the next board inside `forecast_minutes` (5–1200). It does not return a full-day timetable, and SL may cap how many rows it sends per line and direction.
 
 ## Development
 
-Run the server:
 ```bash
-python server.py
+uv sync --group dev
+uv run pytest
+uv run ruff check .
 ```
 
-Run tests:
-```bash
-pytest
-```
+## Data
 
-Format code:
-```bash
-black server.py
-ruff check server.py
-```
+Departure, disruption, and journey data is from Storstockholms Lokaltrafik (SL), published through Trafiklab without an API key:
 
-## Quick Start
+- [SL Transport](https://www.trafiklab.se/api/other-apis/sl/transport/) — `https://transport.integration.sl.se/v1`
+- [SL Deviations](https://www.trafiklab.se/api/other-apis/sl/deviations/) — `https://deviations.integration.sl.se/v1`
+- [SL Journey Planner v2](https://www.trafiklab.se/api/other-apis/sl/journey-planner-2/) — `https://journeyplanner.integration.sl.se/v2`
 
-Since no API keys are required, you can start using the server immediately:
-
-1. Install: `pip install -e .`
-2. Run: `python server.py`
-3. Test with coordinates: Use any Stockholm area coordinates to find nearby stops
-
-## Logging
-
-Logs are written to `logs/sl_transit_mcp.log` with weekly rotation and monthly retention.
+Nearby search uses site coordinates from the Transport API. The older nearby-stops API was shut down on 30 June 2025. Please keep traffic light; the deviations API asks for about one request a minute (this server caches those responses for 45 seconds). This project is not affiliated with SL or Trafiklab.
 
 ## License
 
-MIT License - see LICENSE file for details.
+MIT. See [LICENSE](LICENSE).
+
+This README was written with the help of an AI assistant.

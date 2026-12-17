@@ -3,38 +3,49 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "sl-transit-mcp"
-version = "0.1.0"
-description = "SL Transit MCP Server for Stockholm Local Transit journey planning and real-time information"
+name = "stockholm-public-transport-mcp"
+version = "0.2.0"
+description = "MCP server for live Stockholm SL stops, departures, disruptions, and journey planning. No API key."
 readme = "README.md"
-requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = ["mcp", "stockholm", "sl", "transit", "trafiklab"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Communications",
+]
 dependencies = [
-    "fastmcp>=0.1.0",
-    "httpx>=0.25.0",
-    "loguru>=0.7.0",
-    "pydantic>=2.0.0",
+    "fastmcp>=2.2.7",
+    "httpx>=0.27",
+    "pydantic>=2",
 ]
 
-[project.optional-dependencies]
-dev = [
-    "pytest>=7.0.0",
-    "pytest-asyncio>=0.21.0",
-    "black>=23.0.0",
-    "ruff>=0.1.0",
-]
+[project.urls]
+Homepage = "https://github.com/Leopaexd/stockholm-public-transport-mcp"
+Repository = "https://github.com/Leopaexd/stockholm-public-transport-mcp"
+Issues = "https://github.com/Leopaexd/stockholm-public-transport-mcp/issues"
 
 [project.scripts]
-sl-transit-mcp = "server:main"
+stockholm-public-transport-mcp = "stockholm_public_transport_mcp.server:main"
 
-[tool.black]
-line-length = 100
-target-version = ['py39']
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
 
 [tool.ruff]
-line-length = 100
-target-version = "py39"
-select = ["E", "F", "W", "C90", "I", "N", "UP", "YTT", "S", "BLE", "FBT", "B", "A", "COM", "C4", "DTZ", "T10", "EM", "EXE", "FA", "ISC", "ICN", "G", "INP", "PIE", "T20", "PYI", "PT", "Q", "RSE", "RET", "SLF", "SLOT", "SIM", "TID", "TCH", "INT", "ARG", "PTH", "TD", "FIX", "ERA", "PD", "PGH", "PL", "TRY", "FLY", "NPY", "AIR", "PERF", "FURB", "LOG", "RUF"]
-ignore = ["S101", "S104", "S108", "S110", "S112", "S311", "S603", "S604"]
+line-length = 120
+target-version = "py310"
+src = ["src", "tests", "server.py"]
 
-[tool.ruff.per-file-ignores]
-"__init__.py" = ["F401"]
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
