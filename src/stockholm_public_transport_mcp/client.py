@@ -38,6 +38,7 @@ CATALOG_TTL_SECONDS = 6 * 60 * 60
 # SL asks callers not to poll deviations more than about once a minute.
 DEVIATION_TTL_SECONDS = 45
 RETRY_STATUSES = {429, 500, 502, 503, 504}
+MAX_CONCURRENT_REQUESTS = 8
 
 
 def _aliases(value: object) -> list[str]:
@@ -125,6 +126,7 @@ class SLClient:
         )
         self._owns_http = http is None
         self._retry_delay = retry_delay
+        self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
         self._sites: list[SiteRecord] | None = None
         self._sites_at = 0.0
         self._area_modes: dict[int, set[str]] | None = None
@@ -156,7 +158,8 @@ class SLClient:
         path = urlparse(url).path
         for attempt in range(2):
             try:
-                response = await self._http.get(url, params=params, headers=HEADERS)
+                async with self._semaphore:
+                    response = await self._http.get(url, params=params, headers=HEADERS)
             except httpx.TimeoutException as exc:
                 raise SLAPIError(f"SL API timed out calling {path}.") from exc
             except httpx.HTTPError as exc:
@@ -264,18 +267,24 @@ class SLClient:
         rows = await self.lines()
         wanted = set(modes)
         key = norm_name(line)
-        exact: list[int] = []
+        by_designation: list[int] = []
+        by_id: list[int] = []
         grouped: list[int] = []
         for row in rows:
             mode = str(row["transport_mode"])
             if wanted and mode not in wanted:
                 continue
             line_id = int(row["id"])
-            if norm_name(str(row["designation"])) == key or str(row["id"]) == line.strip():
-                exact.append(line_id)
+            if norm_name(str(row["designation"])) == key:
+                by_designation.append(line_id)
+            elif str(row["id"]) == line.strip():
+                by_id.append(line_id)
             elif key and (norm_name(str(row["group_of_lines"])) == key or norm_name(str(row["name"])) == key):
                 grouped.append(line_id)
-        ids = list(dict.fromkeys(exact or grouped))
+        # A passenger line number is a designation. Fall back to the numeric id
+        # only when no designation matched, so "18" cannot pull in another line
+        # whose internal id happens to be 18.
+        ids = list(dict.fromkeys(by_designation or by_id or grouped))
         if not ids and line.strip().isdigit() and not wanted:
             return [int(line.strip())]
         if not ids:

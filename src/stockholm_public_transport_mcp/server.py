@@ -8,12 +8,14 @@ import asyncio
 import logging
 import os
 import sys
+from collections.abc import AsyncIterator
 from datetime import datetime
 from math import asin, cos, radians, sin, sqrt
 from typing import Annotated, NoReturn
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.lifespan import lifespan
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
@@ -38,6 +40,7 @@ from stockholm_public_transport_mcp.models import (
 from stockholm_public_transport_mcp.places import (
     STOCKHOLM,
     choose_location,
+    departure_mode_filter,
     gid_from_site_id,
     itd_date,
     itd_time,
@@ -62,6 +65,16 @@ READ_ONLY = ToolAnnotations(
     openWorldHint=True,
 )
 
+
+@lifespan
+async def _lifespan(_server: FastMCP) -> AsyncIterator[dict[str, object]]:
+    """Close the shared HTTP client when the MCP server stops."""
+    try:
+        yield {}
+    finally:
+        await close_client()
+
+
 mcp = FastMCP(
     name="Stockholm Public Transport",
     instructions=(
@@ -70,6 +83,7 @@ mcp = FastMCP(
         "latitude, longitude in WGS84. Site ids such as 9192 for Slussen come from "
         "search_stops. Times are Europe/Stockholm."
     ),
+    lifespan=_lifespan,
 )
 
 _client: SLClient | None = None
@@ -88,21 +102,34 @@ def set_client(client: SLClient | None) -> None:
     _client = client
 
 
+async def close_client() -> None:
+    """Close and drop the process-wide SL client, if one was created."""
+    global _client
+    client = _client
+    _client = None
+    if client is not None:
+        await client.aclose()
+
+
 def _raise_tool(exc: Exception) -> NoReturn:
     raise ToolError(str(exc)) from exc
 
 
 def transport_settings() -> tuple[str, str, int]:
-    """Resolve ``MCP_TRANSPORT`` (stdio or http) and ``PORT``."""
+    """Resolve ``MCP_TRANSPORT`` (stdio or http), ``MCP_HOST``, and the listen port.
+
+    ``MCP_PORT`` wins. ``PORT`` is the fallback for hosts that inject it.
+    """
     raw = os.environ.get("MCP_TRANSPORT", "stdio").strip().lower()
-    host = os.environ.get("HOST", "127.0.0.1").strip() or "127.0.0.1"
-    port_text = os.environ.get("PORT", "8000").strip() or "8000"
+    host = os.environ.get("MCP_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    port_name = "MCP_PORT" if os.environ.get("MCP_PORT", "").strip() else "PORT"
+    port_text = os.environ.get(port_name, "8000").strip() or "8000"
     try:
         port = int(port_text)
     except ValueError as exc:
-        raise ValueError(f"PORT must be an integer, got {port_text!r}.") from exc
+        raise ValueError(f"{port_name} must be an integer, got {port_text!r}.") from exc
     if not 1 <= port <= 65535:
-        raise ValueError(f"PORT must be between 1 and 65535, got {port}.")
+        raise ValueError(f"{port_name} must be between 1 and 65535, got {port}.")
     if raw in {"", "stdio"}:
         return "stdio", host, port
     if raw in {"http", "streamable-http", "streamable_http"}:
@@ -183,6 +210,10 @@ async def _resolve_journey_place(place: str, *, allow_coordinates: bool) -> tupl
         if not allow_coordinates:
             raise ValueError("via must be a stop name or site id, not coordinates.")
         lat, lon = coordinates
+        if not looks_like_stockholm(lat, lon):
+            raise ValueError(
+                f"Coordinates {text!r} are outside the Stockholm SL area. Use latitude, longitude near Stockholm."
+            )
         return "coord", journey_coordinate(lat, lon), f"{lat:.5f}, {lon:.5f}"
     if text.isdigit():
         number = int(text)
@@ -422,7 +453,7 @@ async def get_departures(
             forecast_minutes=forecast,
             now=datetime.now(STOCKHOLM),
             limit=capped,
-            modes=set(modes) or None,
+            modes=departure_mode_filter(modes) or None,
         )
     except (SLAPIError, ValueError) as exc:
         _raise_tool(exc)
@@ -470,7 +501,7 @@ async def get_departures_near_location(
                     forecast_minutes=forecast,
                     now=datetime.now(STOCKHOLM),
                     limit=per_site,
-                    modes=set(modes) or None,
+                    modes=departure_mode_filter(modes) or None,
                     distance_meters=stop.distance_meters,
                 )
             except SLAPIError as exc:
@@ -524,8 +555,9 @@ async def get_deviations(
 ) -> DisruptionReport:
     """Current SL traffic disruptions, optionally filtered by mode, line, or stop.
 
-    Messages are the Swedish passenger text. ``importance`` is SL's sort hint
-    (lower is presented first). Results are cached for about 45 seconds.
+    Messages are the Swedish passenger text. ``importance`` is SL's
+    importance_level: a higher value is more severe and is returned first.
+    Results are cached for about 45 seconds.
     """
     try:
         capped = require_int("limit", limit, 1, 40)
@@ -596,7 +628,10 @@ async def plan_journey(
         lang = language.strip().lower()
         if lang not in {"sv", "en"}:
             raise ValueError("language must be sv or en.")
+        if arrive_by and not (when and when.strip()):
+            raise ValueError("arrive_by requires when. Pass the arrival time as HH:MM or an ISO datetime.")
         modes = normalize_modes(transport_mode)
+        mode_flags = mot_params(modes)
         origin_type, origin_name, origin_label = await _resolve_journey_place(origin, allow_coordinates=True)
         destination_type, destination_name, destination_label = await _resolve_journey_place(
             destination, allow_coordinates=True
@@ -624,7 +659,7 @@ async def plan_journey(
             params["calc_one_direction"] = "true"
         if max_changes is not None:
             params["max_changes"] = str(max_changes)
-        params.update(mot_params(modes))
+        params.update(mode_flags)
         payload = await get_client().journeys(params)
         return present_journeys(
             payload,
@@ -645,6 +680,8 @@ def main() -> None:
         stream=sys.stderr,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    # httpx logs each request URL at INFO, including stop-finder queries and coordinates.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     transport, host, port = transport_settings()
     if transport == "http":
         logger.info("Starting Streamable HTTP MCP on http://%s:%s/mcp", host, port)

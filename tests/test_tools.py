@@ -61,20 +61,24 @@ def _reset_client():
 
 
 def test_transport_settings(monkeypatch):
-    monkeypatch.delenv("MCP_TRANSPORT", raising=False)
-    monkeypatch.delenv("PORT", raising=False)
-    assert transport_settings()[0] == "stdio"
-    monkeypatch.setenv("MCP_TRANSPORT", "http")
+    for name in ("MCP_TRANSPORT", "MCP_HOST", "MCP_PORT", "PORT", "HOST"):
+        monkeypatch.delenv(name, raising=False)
+    assert transport_settings() == ("stdio", "127.0.0.1", 8000)
+    monkeypatch.setenv("HOST", "0.0.0.0")
     monkeypatch.setenv("PORT", "8765")
-    assert transport_settings() == ("http", "127.0.0.1", 8765)
+    assert transport_settings() == ("stdio", "127.0.0.1", 8765)
+    monkeypatch.setenv("MCP_TRANSPORT", "http")
+    monkeypatch.setenv("MCP_HOST", "127.0.0.1")
+    monkeypatch.setenv("MCP_PORT", "9001")
+    assert transport_settings() == ("http", "127.0.0.1", 9001)
     monkeypatch.setenv("MCP_TRANSPORT", "streamable-http")
     assert transport_settings()[0] == "http"
     monkeypatch.setenv("MCP_TRANSPORT", "websocket")
     with pytest.raises(ValueError, match="MCP_TRANSPORT"):
         transport_settings()
     monkeypatch.setenv("MCP_TRANSPORT", "http")
-    monkeypatch.setenv("PORT", "nope")
-    with pytest.raises(ValueError, match="PORT"):
+    monkeypatch.setenv("MCP_PORT", "nope")
+    with pytest.raises(ValueError, match="MCP_PORT"):
         transport_settings()
 
 
@@ -284,11 +288,25 @@ async def test_deviations_filters_and_journey_plan():
                                 {
                                     "duration": 180,
                                     "origin": {
-                                        "parent": {"disassembledName": "Slussen"},
+                                        "name": "Slussen, Stockholm",
+                                        "type": "platform",
+                                        "parent": {
+                                            "type": "stop",
+                                            "disassembledName": "Slussen",
+                                            "name": "Slussen, Stockholm",
+                                            "parent": {"type": "locality", "name": "Stockholm"},
+                                        },
                                         "departureTimePlanned": "2026-12-18T08:00:00Z",
                                     },
                                     "destination": {
-                                        "parent": {"disassembledName": "T-Centralen"},
+                                        "name": "T-Centralen, Stockholm",
+                                        "type": "platform",
+                                        "parent": {
+                                            "type": "stop",
+                                            "disassembledName": "T-Centralen",
+                                            "name": "T-Centralen, Stockholm",
+                                            "parent": {"type": "locality", "name": "Stockholm"},
+                                        },
                                         "arrivalTimePlanned": "2026-12-18T08:03:00Z",
                                     },
                                     "transportation": {
@@ -352,8 +370,54 @@ async def test_coordinate_journey_and_api_errors():
             await get_departures("59.32, 18.07")
         with pytest.raises(ToolError, match="integer"):
             await find_nearby_stops(59.32, 18.07, radius_meters=5)
+        with pytest.raises(ToolError, match="arrive_by requires when"):
+            await plan_journey("Slussen", "T-Centralen", arrive_by=True)
+        with pytest.raises(ToolError, match="outside the Stockholm"):
+            await plan_journey("51.5074, -0.1278", "T-Centralen")
+        with pytest.raises(ToolError, match="taxi only"):
+            await plan_journey("Slussen", "T-Centralen", transport_mode="taxi")
     finally:
         await http.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ferry_filter_keeps_ship_departures():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/sites/9192/departures"
+        assert request.url.params["transport"] == "FERRY"
+        return httpx.Response(
+            200,
+            json={
+                "departures": [
+                    {
+                        "destination": "Djurgården",
+                        "state": "EXPECTED",
+                        "scheduled": _soon(8),
+                        "expected": _soon(8),
+                        "line": {"designation": "80", "transport_mode": "SHIP"},
+                        "stop_point": {"designation": "A"},
+                        "deviations": [],
+                    },
+                    {
+                        "destination": "Bus",
+                        "state": "EXPECTED",
+                        "scheduled": _soon(6),
+                        "expected": _soon(6),
+                        "line": {"designation": "57", "transport_mode": "BUS"},
+                        "deviations": [],
+                    },
+                ],
+                "stop_deviations": [],
+            },
+        )
+
+    http = _install(handler)
+    try:
+        board = await get_departures("9192", transport_mode="ferry", forecast_minutes=30)
+    finally:
+        await http.aclose()
+    assert [item.destination for item in board.departures] == ["Djurgården"]
+    assert board.departures[0].transport_mode == "ship"
 
 
 @pytest.mark.asyncio

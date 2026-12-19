@@ -132,8 +132,8 @@ def test_deviations_prefer_swedish_and_report_total():
     ]
     report = present_deviations(messages, limit=1)
     assert report.total == 2
-    assert report.disruptions[0].header == "Viktigt"
-    assert report.disruptions[0].importance == 2
+    assert report.disruptions[0].header == "Stängt"
+    assert report.disruptions[0].importance == 8
 
 
 def test_journey_parses_walk_and_metro_times():
@@ -196,3 +196,110 @@ def test_journey_parses_walk_and_metro_times():
     assert ride.headsign == "Hässelby strand"
     assert ride.departure_expected == "2026-12-18T09:02:30+01:00"
     assert plan.notices == []
+
+
+def test_journey_leg_uses_stop_name_not_locality_parent():
+    payload = {
+        "journeys": [
+            {
+                "tripDuration": 240,
+                "interchanges": 0,
+                "legs": [
+                    {
+                        "duration": 60,
+                        "distance": 80,
+                        "origin": {
+                            "name": "Stockholm, Slussbrogatan 6",
+                            "type": "address",
+                            "parent": {"type": "locality", "name": "Stockholm"},
+                            "departureTimePlanned": "2026-12-18T08:00:00Z",
+                        },
+                        "destination": {
+                            "name": "Slussen, Stockholm",
+                            "disassembledName": "Slussen",
+                            "type": "stop",
+                            "parent": {"type": "locality", "name": "Stockholm"},
+                            "arrivalTimePlanned": "2026-12-18T08:01:00Z",
+                        },
+                        "transportation": {"product": {"class": 100, "name": "footpath"}},
+                    },
+                    {
+                        "duration": 180,
+                        "origin": {
+                            "name": "Slussen, Stockholm",
+                            "disassembledName": "2",
+                            "type": "platform",
+                            "parent": {
+                                "type": "stop",
+                                "name": "Slussen, Stockholm",
+                                "disassembledName": "Slussen",
+                                "parent": {"type": "locality", "name": "Stockholm"},
+                            },
+                            "properties": {"platformName": "2"},
+                            "departureTimePlanned": "2026-12-18T08:02:00Z",
+                        },
+                        "destination": {
+                            "name": "T-Centralen, Stockholm",
+                            "disassembledName": "3",
+                            "type": "platform",
+                            "parent": {
+                                "type": "stop",
+                                "name": "T-Centralen, Stockholm",
+                                "disassembledName": "T-Centralen",
+                                "parent": {"type": "locality", "name": "Stockholm"},
+                            },
+                            "properties": {"platformName": "3"},
+                            "arrivalTimePlanned": "2026-12-18T08:05:00Z",
+                        },
+                        "transportation": {
+                            "disassembledName": "19",
+                            "product": {"class": 2, "name": "Metro"},
+                            "destination": {"name": "Hässelby strand"},
+                        },
+                    },
+                ],
+            }
+        ]
+    }
+    plan = present_journeys(payload, origin="Slussen", destination="T-Centralen")
+    walk, ride = plan.journeys[0].legs
+    assert walk.from_stop == "Stockholm, Slussbrogatan 6"
+    assert walk.to_stop == "Slussen"
+    assert ride.from_stop == "Slussen"
+    assert ride.from_platform == "2"
+    assert ride.to_stop == "T-Centralen"
+    assert ride.to_platform == "3"
+
+
+def test_departures_sort_by_instant_across_dst_fallback():
+    # 2026-10-25 is the Stockholm fall-back night. 02:10+01:00 is later than 02:40+02:00.
+    now = datetime(2026, 10, 25, 2, 0, tzinfo=STOCKHOLM)
+    payload = {
+        "departures": [
+            {
+                "destination": "Later",
+                "state": "EXPECTED",
+                "scheduled": "2026-10-25T02:10:00+01:00",
+                "expected": "2026-10-25T02:10:00+01:00",
+                "line": {"designation": "2", "transport_mode": "BUS"},
+                "deviations": [],
+            },
+            {
+                "destination": "Earlier",
+                "state": "EXPECTED",
+                "scheduled": "2026-10-25T02:40:00+02:00",
+                "expected": "2026-10-25T02:40:00+02:00",
+                "line": {"designation": "1", "transport_mode": "BUS"},
+                "deviations": [],
+            },
+        ]
+    }
+    board = present_departures(
+        payload,
+        site_id=9192,
+        site_name="Slussen",
+        forecast_minutes=120,
+        now=now,
+        limit=10,
+    )
+    assert [item.destination for item in board.departures] == ["Earlier", "Later"]

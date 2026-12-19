@@ -189,13 +189,26 @@ def normalize_modes(values: str | list[str] | None) -> list[str]:
     return modes
 
 
+def departure_mode_filter(modes: list[str]) -> set[str]:
+    """Modes accepted on a departure board. Ship and ferry share one SL service group."""
+    wanted = set(modes)
+    if wanted & {"SHIP", "FERRY"}:
+        wanted.update({"SHIP", "FERRY"})
+    return wanted
+
+
 def mot_params(modes: list[str]) -> dict[str, str]:
     """Journey Planner mode switches. Empty when the caller wants every mode."""
     if not modes:
         return {}
     wanted = set(modes)
-    if "SHIP" in wanted:
-        wanted.add("FERRY")
+    # Journey Planner v2 has no taxi switch. A taxi-only filter would otherwise
+    # turn every incl_mot flag off and return no trips.
+    wanted.discard("TAXI")
+    if not wanted:
+        raise ValueError("Journey planning cannot filter to taxi only. Use metro, bus, train, tram, ferry, or ship.")
+    if "SHIP" in wanted or "FERRY" in wanted:
+        wanted.update({"SHIP", "FERRY"})
     return {flag: "true" if mode in wanted else "false" for flag, mode in MOT_BY_MODE.items()}
 
 

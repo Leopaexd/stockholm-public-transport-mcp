@@ -30,10 +30,10 @@ uv run python server.py
 Streamable HTTP (endpoint `http://127.0.0.1:8000/mcp`):
 
 ```bash
-MCP_TRANSPORT=http PORT=8000 uvx --from git+https://github.com/Leopaexd/stockholm-public-transport-mcp stockholm-public-transport-mcp
+MCP_TRANSPORT=http MCP_PORT=8000 uvx --from git+https://github.com/Leopaexd/stockholm-public-transport-mcp stockholm-public-transport-mcp
 ```
 
-`HOST` defaults to `127.0.0.1`. Logs go to stderr.
+`MCP_HOST` defaults to `127.0.0.1`. `MCP_PORT` defaults to `8000`. If `MCP_PORT` is unset, `PORT` is used. The server does not load `.env` files. Logs go to stderr.
 
 ## MCP client config
 
@@ -92,7 +92,10 @@ The departures API returns the next board inside `forecast_minutes` (5–1200). 
 uv sync --group dev
 uv run pytest
 uv run ruff check .
+uvx --from . stockholm-public-transport-mcp
 ```
+
+GitHub Actions runs the same lint and test commands, plus a short `uvx --from .` stdio smoke check.
 
 ## Data
 

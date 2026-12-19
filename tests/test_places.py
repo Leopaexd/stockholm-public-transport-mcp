@@ -6,6 +6,7 @@ from stockholm_public_transport_mcp.errors import AmbiguousPlace, PlaceNotFound
 from stockholm_public_transport_mcp.places import (
     STOCKHOLM,
     choose_location,
+    departure_mode_filter,
     gid_from_site_id,
     itd_date,
     itd_time,
@@ -54,6 +55,18 @@ def test_normalize_modes_and_mot_flags():
     assert flags["incl_mot_2"] == "true"
     assert flags["incl_mot_5"] == "false"
     assert mot_params([]) == {}
+    ferry = mot_params(["FERRY"])
+    assert ferry["incl_mot_9"] == "true"
+    assert ferry["incl_mot_2"] == "false"
+    ship = mot_params(["SHIP"])
+    assert ship["incl_mot_9"] == "true"
+    assert departure_mode_filter(["FERRY"]) == {"FERRY", "SHIP"}
+    assert departure_mode_filter(["SHIP"]) == {"FERRY", "SHIP"}
+    with pytest.raises(ValueError, match="taxi only"):
+        mot_params(["TAXI"])
+    mixed = mot_params(["TAXI", "BUS"])
+    assert mixed["incl_mot_5"] == "true"
+    assert mixed["incl_mot_2"] == "false"
     with pytest.raises(ValueError, match="Unknown transport mode"):
         normalize_modes("helicopter")
 

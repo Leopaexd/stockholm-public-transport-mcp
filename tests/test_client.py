@@ -116,3 +116,25 @@ async def test_departure_and_deviation_query_parameters():
     assert messages.params.get_list("site") == ["9192"]
     assert messages.params.get_list("line") == ["19"]
     assert messages.params.get_list("transport_mode") == ["METRO"]
+
+
+@pytest.mark.asyncio
+async def test_line_designation_wins_over_a_different_line_id():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/lines")
+        return httpx.Response(
+            200,
+            json={
+                "metro": [
+                    {"id": 18, "designation": "17", "transport_mode": "METRO", "name": "Gröna linjen"},
+                    {"id": 19, "designation": "18", "transport_mode": "METRO", "name": "Gröna linjen"},
+                ]
+            },
+        )
+
+    client, http = _client(handler)
+    try:
+        assert await client.resolve_line_ids("18", ["METRO"]) == [19]
+        assert await client.resolve_line_ids("17", []) == [18]
+    finally:
+        await http.aclose()

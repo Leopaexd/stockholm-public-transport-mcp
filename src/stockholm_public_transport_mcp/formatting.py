@@ -256,7 +256,7 @@ def present_departures(
                 deviations=_deviation_lines(item.get("deviations")),
             )
         )
-    departures.sort(key=lambda departure: departure.expected or departure.scheduled)
+        departures.sort(key=_departure_sort_key)
     shown = departures[:limit]
     stop_deviations = _present_stop_deviations(payload.get("stop_deviations"))
     message = None
@@ -271,6 +271,14 @@ def present_departures(
         stop_deviations=stop_deviations,
         message=message,
     )
+
+
+def _departure_sort_key(departure: Departure) -> datetime:
+    """Order by the real instant so a DST offset change cannot reorder the board."""
+    parsed = parse_sl_time(departure.expected or departure.scheduled)
+    if parsed is None:
+        return datetime.max.replace(tzinfo=STOCKHOLM)
+    return parsed
 
 
 def _present_stop_deviations(raw: object) -> list[StopDeviation]:
@@ -350,10 +358,13 @@ def present_deviations(messages: list[dict], *, limit: int) -> DisruptionReport:
                 url=str(variant["weblink"]) if variant.get("weblink") else None,
             )
         )
+    # Live SL Deviations v1 uses a higher importance_level for more severe
+    # messages: withdrawn stops were 7, elevator closures were 2. Sort that
+    # way so a limit cannot hide the disruptions passengers need first.
     items.sort(
         key=lambda item: (
             item.importance is None,
-            item.importance if item.importance is not None else 0,
+            -(item.importance if item.importance is not None else 0),
             item.header,
         )
     )
@@ -390,7 +401,15 @@ def _stop_and_platform(node: object) -> tuple[str, str | None]:
     if not isinstance(node, dict):
         return "?", None
     parent = node.get("parent") if isinstance(node.get("parent"), dict) else {}
-    name = str(parent.get("disassembledName") or parent.get("name") or node.get("name") or "?")
+    # Platform nodes name the stop in parent. Stop, address, and coordinate
+    # nodes use parent for the locality, which is "Stockholm" for almost every
+    # SL trip and would otherwise render every leg as Stockholm to Stockholm.
+    parent_is_stop = parent.get("type") == "stop" or node.get("type") == "platform"
+    if parent_is_stop:
+        raw_name = parent.get("disassembledName") or parent.get("name") or node.get("name")
+    else:
+        raw_name = node.get("disassembledName") or node.get("name")
+    name = str(raw_name or "?")
     props = node.get("properties") if isinstance(node.get("properties"), dict) else {}
     platform = props.get("platformName") or props.get("platform")
     if platform in {None, ""} and node.get("type") == "platform":
